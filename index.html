@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="sw">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SmartStock - Admin Panel</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#f6f8fb;
+    --card:#fff;
+    --muted:#6b7280;
+    --accent:#0f172a;
+  }
+  *{box-sizing:border-box;font-family:'Inter',system-ui,Arial;}
+  body{margin:0;background:var(--bg);color:var(--accent);padding:16px;}
+  .container{max-width:920px;margin:0 auto;}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;}
+  h1{font-size:18px;margin:0;}
+  .card{
+    background:var(--card);
+    padding:12px;
+    border-radius:12px;
+    box-shadow:0 4px 18px rgba(15,23,42,0.06);
+    margin-bottom:12px;
+  }
+  form{display:flex;gap:8px;flex-wrap:wrap;}
+  input,select,button{
+    padding:10px;
+    border-radius:8px;
+    border:1px solid #e5e7eb;
+  }
+  button{cursor:pointer;border:none;background:#111827;color:#fff;}
+  .flex{display:flex;gap:8px;align-items:center;}
+  .product{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    padding:10px;
+    border-radius:8px;
+    border:1px solid #eef2f7;
+    margin-bottom:8px;
+  }
+  .small{font-size:13px;color:var(--muted);}
+  .btn-small{
+    padding:6px 8px;
+    border-radius:6px;
+    background:#0b84ff;
+    color:white;
+    border:none;
+    cursor:pointer;
+  }
+  .danger{background:#ef4444;}
+  .history{max-height:240px;overflow:auto;}
+  .hidden{display:none;}
+  @media(max-width:720px){input,button{width:100%}}
+</style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>SmartStock — Admin Panel</h1>
+      <div class="small" id="adminInfo">Admin not logged in</div>
+    </header>
+
+    <!-- LOGIN -->
+    <div class="card" id="loginCard">
+      <h3>Admin Login</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input id="adminPassInput" type="password" placeholder="Enter admin password">
+        <button id="loginBtn">Login</button>
+      </div>
+      <p class="small" style="margin-top:8px;color:#b91c1c">Password inahifadhiwa kwenye browser (demo only).</p>
+    </div>
+
+    <!-- APP -->
+    <div id="app" class="hidden">
+      <div class="card">
+        <h3>Ongeza Bidhaa Mpya</h3>
+        <form id="addProductForm">
+          <input id="pname" placeholder="Jina la bidhaa" required />
+          <input id="opening" placeholder="Opening balance" type="number" min="0" required />
+          <button type="submit">Ongeza</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Orodha ya Bidhaa</h3>
+        <div id="productsList"></div>
+      </div>
+
+      <div class="card">
+        <h3>History ya Bidhaa</h3>
+        <div id="selectedProductName" class="small">Chagua bidhaa ili kuona history yake</div>
+        <div class="history" id="txList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+  <script>
+  const firebaseConfig = {
+    apiKey: "AIzaSyCtN8XDQR6klLOnu7w6C0j1mTRxQsLd9zA",
+    authDomain: "stokuyamariam.firebaseapp.com",
+    databaseURL: "https://stokuyamariam-default-rtdb.firebaseio.com",
+    projectId: "stokuyamariam",
+    storageBucket: "stokuyamariam.firebasestorage.app",
+    messagingSenderId: "622453509801",
+    appId: "1:622453509801:web:0b3baab46496d2746f63b8"
+  };
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+
+  const ADMIN_PASSWORD = "admin123";
+  const loginCard = document.getElementById("loginCard");
+  const appEl = document.getElementById("app");
+  const adminInfo = document.getElementById("adminInfo");
+  const loginBtn = document.getElementById("loginBtn");
+
+  loginBtn.onclick = () => {
+    const pass = document.getElementById("adminPassInput").value.trim();
+    if(pass === ADMIN_PASSWORD){
+      loginCard.classList.add("hidden");
+      appEl.classList.remove("hidden");
+      adminInfo.textContent = "Logged in as admin";
+    } else {
+      alert("Password si sahihi!");
+    }
+  };
+
+  // Add product
+  document.getElementById("addProductForm").addEventListener("submit", async (e)=>{
+    e.preventDefault();
+    const name = document.getElementById("pname").value.trim();
+    const opening = Number(document.getElementById("opening").value || 0);
+    if(!name){alert("Weka jina la bidhaa"); return;}
+    const pid = db.ref("products").push().key;
+    const now = Date.now();
+    const product = {name, openingBalance: opening, currentBalance: opening, createdAt: now};
+    const txid = db.ref("transactions/"+pid).push().key;
+    const updates = {};
+    updates["/products/"+pid] = product;
+    updates["/transactions/"+pid+"/"+txid] = {type:"opening", qty:opening, note:"Opening balance", timestamp:now, balanceAfter: opening};
+    await db.ref().update(updates);
+    alert("Bidhaa imeongezwa!");
+    e.target.reset();
+  });
+
+  // Products list
+  const productsList = document.getElementById("productsList");
+  const txList = document.getElementById("txList");
+  const selectedProductName = document.getElementById("selectedProductName");
+  let selectedProductId = null;
+
+  db.ref("products").on("value", snap=>{
+    productsList.innerHTML = "";
+    const data = snap.val() || {};
+    const entries = Object.entries(data).reverse();
+    for(const [id, p] of entries){
+      const div = document.createElement("div");
+      div.className = "product";
+      div.innerHTML = `
+        <div>
+          <div style="font-weight:600">${p.name}</div>
+          <div class="small">Opening: ${p.openingBalance} | Current: <span id="bal-${id}">${p.currentBalance}</span></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn-small" onclick="viewHistory('${id}','${p.name}')">View</button>
+          <button class="btn-small" onclick="stockIn('${id}')">IN</button>
+          <button class="btn-small danger" onclick="stockOut('${id}')">OUT</button>
+          <button class="btn-small danger" onclick="deleteProduct('${id}')">DELETE PRODUCT</button>
+        </div>`;
+      productsList.appendChild(div);
+    }
+  });
+
+  // View history
+  function viewHistory(pid,name){
+    selectedProductId = pid;
+    selectedProductName.textContent = "History — " + name;
+    db.ref("transactions/"+pid).orderByChild("timestamp").on("value", s=>{
+      txList.innerHTML = "";
+      const txs = s.val() || {};
+      const arr = Object.entries(txs).reverse();
+      for(const [id,tx] of arr){
+        const d = new Date(tx.timestamp);
+        const el = document.createElement("div");
+        el.style.padding="8px";
+        el.style.borderBottom="1px solid #f1f5f9";
+        el.innerHTML = `
+          <div style="font-weight:600">${tx.type.toUpperCase()} — ${tx.qty}</div>
+          <div class="small">${tx.note || ""} — ${d.toLocaleString()}</div>
+          <div class="small">Balance after: ${tx.balanceAfter}</div>
+          <button class="btn-small danger" onclick="deleteTransaction('${pid}','${id}')">DELETE</button>
+        `;
+        txList.appendChild(el);
+      }
+    });
+  }
+
+  async function stockIn(pid){
+    const qty = Number(prompt("Weka kiasi cha kuongezwa:","1"));
+    if(!qty || qty <= 0) return;
+    const note = prompt("Maelezo (hiari):","Stock In");
+    const now = Date.now();
+    const ref = db.ref("products/"+pid+"/currentBalance");
+
+    await ref.transaction(current=>{
+      if(current===null) return null;
+      return Number(current)+qty;
+    }, async (err,committed,snap)=>{
+      if(err){alert("Hitilafu: "+err);return;}
+      if(!committed){alert("Haikuwezekana kufanya update");return;}
+      const newBal = snap.val();
+      const txRef = db.ref("transactions/"+pid).push();
+      await txRef.set({type:"in",qty,note,timestamp:now,balanceAfter:newBal});
+      alert("Imefanikiwa! Balance mpya: "+newBal);
+    });
+  }
+
+  async function stockOut(pid){
+    const qty = Number(prompt("Weka kiasi cha kupunguzwa:","1"));
+    if(!qty || qty <= 0) return;
+    const note = prompt("Maelezo (hiari):","Stock Out");
+    const now = Date.now();
+    const ref = db.ref("products/"+pid+"/currentBalance");
+
+    await ref.transaction(current=>{
+      if(current===null) return null;
+      if(current - qty < 0){ alert("Balance haitoshi!"); return; }
+      return Number(current)-qty;
+    }, async (err,committed,snap)=>{
+      if(err){alert("Hitilafu: "+err);return;}
+      if(!committed){return;}
+      const newBal = snap.val();
+      const txRef = db.ref("transactions/"+pid).push();
+      await txRef.set({type:"out",qty,note,timestamp:now,balanceAfter:newBal});
+      alert("Stock out imefanikiwa! Balance mpya: "+newBal);
+    });
+  }
+
+  async function deleteProduct(pid){
+    if(confirm("Una hakika unataka kufuta bidhaa hii na history yake yote?")){
+      await db.ref("products/"+pid).remove();
+      await db.ref("transactions/"+pid).remove();
+      alert("Bidhaa imesafishwa kabisa!");
+    }
+  }
+
+  async function deleteTransaction(pid,txid){
+    if(confirm("Una hakika unataka kufuta transaction hii?")){
+      await db.ref("transactions/"+pid+"/"+txid).remove();
+      alert("Transaction imefutwa!");
+    }
+  }
+
+  // Live balance update
+  db.ref("products").on("child_changed", snap=>{
+    const id = snap.key;
+    const data = snap.val();
+    const el = document.getElementById("bal-"+id);
+    if(el) el.textContent = data.currentBalance;
+  });
+  </script>
+</body>
+</html>
